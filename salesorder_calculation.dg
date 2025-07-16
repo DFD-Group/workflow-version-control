@@ -1,0 +1,97 @@
+/*
+===============================================================================
+Sales Order Volume Automation
+
+Calculates and updates per-item and total volumes on a Sales Order,
+syncing results to Zoho Inventory and handling all processing automatically.
+
+Result:
+Sales Orders are enriched with accurate volume data—no manual calculation needed.
+
+===============================================================================
+*/
+
+// Get IDs and API endpoints for current Sales Order and Organization
+salesorderID = salesorder.get("salesorder_id");
+organizationID = salesorder.get("organization_id");
+dc = salesorder.get("data_center_extension");
+endpoint = salesorder.get("api_root_endpoint");
+
+// Get all line items from the Sales Order
+lineItems = salesorder.get("line_items");
+lineitemlist = List();
+netvolume = 0;
+
+// Loop through each item to calculate and set volume
+for each item in lineItems
+{
+	lineitemmap = Map();
+	lineitemmap.put("line_item_id", item.get("line_item_id"));
+	weightdetails = item.get("package_details");
+	length = weightdetails.get("length");
+	width = weightdetails.get("width");
+	height = weightdetails.get("height");
+	linecustomfieldlist = List();
+
+	// Only calculate if all dimensions are available
+	if (!length.isNull() && !width.isNull() && !height.isNull())
+	{
+		// Calculate volume in m³ if unit is centimeters
+		if (weightdetails.get("dimension_unit").equals("cm"))
+		{
+			linevolume = (length * width * height * item.get("quantity") / 1000000).round(4);
+		}
+		// Add line volume to total volume
+		netvolume = netvolume + linevolume;
+
+		// Set calculated volume to the custom field for this line item
+		linecustomfieldmap = Map();
+		linecustomfieldmap.put("api_name", "cf_calculation"); // <-- Set actual API name
+		linecustomfieldmap.put("value", linevolume);
+		linecustomfieldlist.add(linecustomfieldmap);
+		lineitemmap.put("item_custom_fields", linecustomfieldlist);
+	}
+	lineitemlist.add(lineitemmap);
+}
+
+// Prepare the updated Sales Order map with line items and total volume field
+salesordermap = Map();
+customfieldmap = Map();
+customfieldlist = List();
+
+// Set the total volume to the Sales Order custom field
+customfieldmap.put("api_name", "cf_calculation"); // <-- Set actual API name
+customfieldmap.put("value", netvolume);
+customfieldlist.add(customfieldmap);
+
+// Attach updated line items and custom fields to the order
+salesordermap.put("line_items", lineitemlist);
+salesordermap.put("custom_fields", customfieldlist);
+
+// Format payload for Zoho API
+json = Map();
+json.put("JSONString", salesordermap);
+
+// Send PUT request to update Sales Order in Zoho Inventory
+try 
+{
+	salesorderupdate = invokeurl
+	[
+		url : endpoint + "/salesorders/" + salesorderID + "?organization_id=" + organizationID
+		type : PUT
+		parameters: json
+		connection: "zohoinventory"
+	];
+	if (salesorderupdate.get("code") == 0)
+	{
+		info salesorderupdate.get("message"); // Success
+	}
+	else
+	{
+		info salesorderupdate.get("message"); // Error message
+	}
+}
+catch (e)
+{
+	info e; // Log any exception
+}
